@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import logging
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from sqlalchemy import Engine, MetaData, create_engine, event
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+log = logging.getLogger(__name__)
+
+# How long a SQLite write waits for another one to finish before "database is locked".
+SQLITE_BUSY_TIMEOUT_MS = 30_000
 
 # Deterministic constraint names so Alembic migrations work on SQLite and PostgreSQL.
 NAMING_CONVENTION = {
@@ -27,7 +35,7 @@ def _configure_sqlite(engine: Engine) -> None:
     def _on_connect(dbapi_conn, _record):  # pragma: no cover - trivial
         cursor = dbapi_conn.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
         # WAL lets the API read while the worker writes run logs.
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
@@ -38,11 +46,35 @@ def make_engine(url: str) -> Engine:
     is_sqlite = url.startswith("sqlite")
     kwargs: dict = {"pool_pre_ping": True}
     if is_sqlite:
-        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 10}
+        kwargs["connect_args"] = {
+            "check_same_thread": False,
+            "timeout": SQLITE_BUSY_TIMEOUT_MS / 1000,
+        }
     engine = create_engine(url, **kwargs)
     if is_sqlite:
         _configure_sqlite(engine)
     return engine
+
+
+def is_locked_error(exc: BaseException) -> bool:
+    """SQLite busy/locked: another connection holds the write lock (temporary)."""
+    text = str(exc).lower()
+    return isinstance(exc, OperationalError) and ("locked" in text or "busy" in text)
+
+
+def retry_locked[T](fn: Callable[[], T], *, what: str, attempts: int = 8, delay: float = 0.5) -> T:
+    """Run ``fn`` (a whole transaction) again while SQLite reports it is locked."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except OperationalError as exc:
+            if not is_locked_error(exc) or attempt == attempts:
+                raise
+            log.warning(
+                "Banco ocupado ao %s (tentativa %d/%d); tentando de novo.", what, attempt, attempts
+            )
+            time.sleep(min(delay * attempt, 5.0))
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:

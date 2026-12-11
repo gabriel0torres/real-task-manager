@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select
@@ -16,7 +17,10 @@ log = logging.getLogger(__name__)
 
 RETENTION_DAYS = "retention_days"
 RETENTION_KEEP_LAST = "retention_keep_last"
-_BATCH = 500
+# Small batches, each in its own transaction: a run's log can have thousands of chunks
+# (deleted with it), and a long delete would keep SQLite locked for the running tasks.
+_BATCH = 50
+_PAUSE_SECONDS = 0.05  # lets waiting writers (live logs) in between batches
 
 
 def get_retention(session: Session) -> tuple[int | None, int | None]:
@@ -27,6 +31,9 @@ def _delete_ids(session: Session, ids: list[int]) -> int:
     for i in range(0, len(ids), _BATCH):
         # Log chunks go with the run (ON DELETE CASCADE).
         session.execute(delete(Run).where(Run.id.in_(ids[i : i + _BATCH])))
+        session.commit()
+        if i + _BATCH < len(ids):
+            time.sleep(_PAUSE_SECONDS)
     return len(ids)
 
 
@@ -57,7 +64,7 @@ def apply_retention(
         deleted += _delete_ids(session, ids)
 
     if keep_last:
-        for task_id in session.scalars(select(Task.id)):
+        for task_id in list(session.scalars(select(Task.id))):
             ids = list(
                 session.scalars(
                     select(Run.id)

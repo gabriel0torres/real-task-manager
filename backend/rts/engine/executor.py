@@ -13,6 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import IO
 
+from rts.db import is_locked_error, retry_locked
 from rts.engine.context import EngineContext
 from rts.engine.logwriter import LogWriter
 from rts.engine.process import (
@@ -123,6 +124,7 @@ class RunExecutor:
         self._interrupt = threading.Event()
         self._interrupt_reason = ""
         self._writer: LogWriter | None = None
+        self._proc = None  # the task's process, once started
 
     # ------------------------------------------------------------------ public
     def interrupt(self, reason: str) -> None:
@@ -140,8 +142,16 @@ class RunExecutor:
             return self._finalize(RunStatus.FAILED, f"Erro interno do RTS: {exc}", retry=False)
         try:
             return self._run(plan)
-        except Exception as exc:  # pragma: no cover - defensive
+        except Exception as exc:
             log.exception("Run %s: execution failed", self.run_id)
+            # Never leave the task running unwatched (e.g. a robot still open while the
+            # next step of a sequence starts): stop its process tree first.
+            proc = self._proc
+            if proc is not None and proc.poll() is None:
+                log.warning(
+                    "Run %s: encerrando o processo %s após erro interno.", self.run_id, proc.pid
+                )
+                kill_tree(proc.pid, self.kill_grace_seconds)
             return self._finalize(RunStatus.FAILED, f"Erro interno do RTS: {exc}", retry=False)
         finally:
             shutil.rmtree(plan.script_dir, ignore_errors=True)
@@ -225,10 +235,15 @@ class RunExecutor:
         except SpawnError as exc:
             return self._finalize(RunStatus.FAILED, str(exc), retry=False)
 
-        with self.ctx.session_factory() as session:
-            run = session.get(Run, self.run_id)
-            run.pid = proc.pid
-            session.commit()
+        self._proc = proc
+
+        def save_pid() -> None:
+            with self.ctx.session_factory() as session:
+                run = session.get(Run, self.run_id)
+                run.pid = proc.pid
+                session.commit()
+
+        retry_locked(save_pid, what=f"registrar o processo da execução #{self.run_id}")
         w.flush()
 
         lines: queue.Queue = queue.Queue()
@@ -304,9 +319,14 @@ class RunExecutor:
         )
 
     def _cancel_requested(self) -> bool:
-        with self.ctx.session_factory() as session:
-            run = session.get(Run, self.run_id)
-            return bool(run and run.cancel_requested)
+        try:
+            with self.ctx.session_factory() as session:
+                run = session.get(Run, self.run_id)
+                return bool(run and run.cancel_requested)
+        except Exception as exc:
+            if is_locked_error(exc):
+                return False  # checked again in a second
+            raise
 
     def _finalize(
         self,
@@ -320,9 +340,20 @@ class RunExecutor:
             suffix = f" - {reason}" if reason else ""
             code = f" (código {exit_code})" if exit_code is not None else ""
             self._writer.system(f"Finalizada: {STATUS_LABELS[status]}{code}{suffix}")
-            self._writer.flush()
+            self._writer.flush_final()
 
         now = self.ctx.clock()
+        retry_locked(
+            lambda: self._save_final(status, reason, exit_code, retry, now),
+            what=f"finalizar a execução #{self.run_id}",
+        )
+        log.info("Run %s finished: %s", self.run_id, status.value)
+        if self.ctx.notifier is not None:
+            self.ctx.notifier.notify_run(self.run_id)
+        return status
+
+    def _save_final(self, status, reason, exit_code, retry, now) -> None:
+        """The final state of the run (one transaction, repeated whole if SQLite is busy)."""
         with self.ctx.session_factory() as session:
             run = session.get(Run, self.run_id)
             run.status = status
@@ -359,7 +390,3 @@ class RunExecutor:
                     f"em {task.retry_interval_seconds}s.",
                 )
             session.commit()
-        log.info("Run %s finished: %s", self.run_id, status.value)
-        if self.ctx.notifier is not None:
-            self.ctx.notifier.notify_run(self.run_id)
-        return status
