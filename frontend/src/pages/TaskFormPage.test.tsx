@@ -184,38 +184,55 @@ describe("TaskFormPage schedule origin", () => {
 });
 
 describe("TaskFormPage copy from another task", () => {
+  const sub = (id: number, name: string, tasks: { id: number; name: string }[]) => ({
+    id,
+    name,
+    is_active: true,
+    is_effectively_active: true,
+    has_failure: false,
+    tasks,
+  });
+  // Another group comes first in the tree: the own subcategory must still be listed first.
   const TREE = [
+    {
+      id: 3,
+      name: "Automações",
+      is_active: true,
+      has_failure: false,
+      subcategories: [sub(2, "Nacional", [{ id: 21, name: "Estoque Veículo" }, { id: 22, name: "clientes_ativos" }])],
+    },
     {
       id: 7,
       name: "Clientes",
       is_active: true,
       has_failure: false,
-      subcategories: [
-        { id: 1, name: "Cliente X", is_active: true, is_effectively_active: true, has_failure: false, tasks: [{ id: 5, name: "conciliacao" }] },
-      ],
+      subcategories: [sub(1, "Cliente X", [{ id: 5, name: "conciliacao" }, { id: 6, name: "estoque" }])],
     },
   ];
   const VARIABLES = [
     { id: 1, scope: "task", owner_id: 5, key: "EMPRESA", value: "nacional", is_secret: false, has_value: true },
     { id: 2, scope: "task", owner_id: 5, key: "SENHA", value: null, is_secret: true, has_value: true },
   ];
+  const extra = {
+    "GET /tree": () => TREE,
+    "GET /variables": () => VARIABLES,
+    "GET /subcategories/1/effective-variables": () => [],
+    "POST /tasks": (init?: RequestInit) => ({ ...task({}), id: 9, ...JSON.parse(String(init?.body)) }),
+  };
 
   it("prefills the form from ?copyFrom and copies the variables on create", async () => {
     const api = setup(task({ working_dir: "C:/robos", timeout_seconds: 600 }), FROM_GROUP, {
       route: "/tasks/new?subcategoryId=1&copyFrom=5",
-      extra: {
-        "GET /tree": () => TREE,
-        "GET /variables": () => VARIABLES,
-        "GET /subcategories/1/effective-variables": () => [],
-        "POST /tasks": (init) => ({ ...task({}), id: 9, ...JSON.parse(String(init?.body)) }),
-      },
+      extra,
     });
     const user = userEvent.setup();
 
     expect(await screen.findByLabelText("Nome")).toHaveValue("conciliacao (cópia)");
     expect(screen.getByLabelText("Diretório de trabalho")).toHaveValue("C:/robos");
     // The picker shows the source once the task list (tree) has loaded.
-    await waitFor(() => expect(screen.getByLabelText("Copiar de outra tarefa (opcional)")).toHaveValue("5"));
+    expect(await screen.findByTestId("copy-from-selected")).toHaveTextContent(
+      "Copiando de conciliacao — Clientes / Cliente X",
+    );
     const copyVars = await screen.findByRole("checkbox", { name: "Copiar também as variáveis da tarefa (2)" });
     expect(copyVars).toBeChecked();
 
@@ -233,21 +250,42 @@ describe("TaskFormPage copy from another task", () => {
     });
   });
 
-  it("starts blank and copies only when a task is picked; variables can be left out", async () => {
-    const api = setup(task({}), FROM_GROUP, {
-      route: "/tasks/new?subcategoryId=1",
-      extra: {
-        "GET /tree": () => TREE,
-        "GET /variables": () => VARIABLES,
-        "GET /subcategories/1/effective-variables": () => [],
-        "POST /tasks": (init) => ({ ...task({}), id: 9, ...JSON.parse(String(init?.body)) }),
-      },
-    });
+  it("lists the same subcategory first and searches by name, ignoring accents", async () => {
+    setup(task({}), FROM_GROUP, { route: "/tasks/new?subcategoryId=1", extra });
+    const user = userEvent.setup();
+    const search = await screen.findByRole("combobox", { name: "Copiar de outra tarefa (opcional)" });
+
+    await user.click(search);
+    const list = () => within(screen.getByRole("listbox", { name: "Tarefas" }));
+    const options = () => list().getAllByRole("option").map((o) => o.textContent);
+    await screen.findByRole("listbox", { name: "Tarefas" });
+    const groups = list().getAllByRole("group").map((g) => g.getAttribute("aria-label"));
+    expect(groups).toEqual(["Desta subcategoria (Cliente X)", "Automações / Nacional"]);
+    expect(options()).toEqual([
+      "conciliacao",
+      "estoque",
+      "Estoque Veículo",
+      "clientes_ativos",
+    ]);
+
+    await user.type(search, "veiculo"); // no accent, lower case
+    expect(options()).toEqual(["Estoque Veículo"]);
+    await user.clear(search);
+    await user.type(search, "zzz");
+    expect(screen.getByText("Nenhuma tarefa encontrada.")).toBeInTheDocument();
+  });
+
+  it("picks with the keyboard, then can switch back to a blank form", async () => {
+    const api = setup(task({}), FROM_GROUP, { route: "/tasks/new?subcategoryId=1", extra });
     const user = userEvent.setup();
     expect(await screen.findByLabelText("Nome")).toHaveValue("");
 
-    await user.selectOptions(await screen.findByLabelText("Copiar de outra tarefa (opcional)"), "5");
+    const search = screen.getByRole("combobox", { name: "Copiar de outra tarefa (opcional)" });
+    await user.type(search, "conc");
+    await user.keyboard("{Enter}"); // first match, without submitting the form
     expect(await screen.findByLabelText("Nome")).toHaveValue("conciliacao (cópia)");
+    expect(api.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+
     await user.click(await screen.findByRole("checkbox", { name: /Copiar também as variáveis/ }));
     await user.clear(screen.getByLabelText("Nome"));
     await user.type(screen.getByLabelText("Nome"), "nova");
@@ -256,5 +294,14 @@ describe("TaskFormPage copy from another task", () => {
     const body = bodyOf(api, "POST /tasks") as Record<string, unknown>;
     expect(body.name).toBe("nova");
     expect(body).not.toHaveProperty("copy_variables_from");
+  });
+
+  it("'Não copiar' goes back to a blank form", async () => {
+    setup(task({}), FROM_GROUP, { route: "/tasks/new?subcategoryId=1&copyFrom=5", extra });
+    const user = userEvent.setup();
+    expect(await screen.findByLabelText("Nome")).toHaveValue("conciliacao (cópia)");
+    await user.click(await screen.findByRole("button", { name: "Não copiar" }));
+    expect(await screen.findByLabelText("Nome")).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Copiar de outra tarefa (opcional)" })).toBeInTheDocument();
   });
 });

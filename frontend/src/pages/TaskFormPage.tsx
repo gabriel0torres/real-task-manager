@@ -5,7 +5,6 @@ import {
   useAvailableVariables,
   useCreateTask,
   useGroup,
-  useTree,
   useVariables,
   useSettings,
   useSubcategory,
@@ -39,6 +38,7 @@ import {
 } from "../components/ui";
 import { ScheduleBuilder, SchedulePreviewPanel } from "../features/schedule/ScheduleBuilder";
 import { CommandEditor, type CommandEditorHandle } from "../features/tasks/CommandEditor";
+import { CopyFromPicker } from "../features/tasks/CopyFromPicker";
 import { VariablesPanel } from "../features/tasks/VariablesPanel";
 import { listTimeZones, MISFIRE_LABELS, OVERLAP_LABELS } from "../lib/format";
 import { SCHEDULE_MODE_LABELS } from "../lib/schedule";
@@ -158,61 +158,6 @@ function copiedTask(source: Task, sub: Subcategory): TaskInput {
     // Names are unique per subcategory.
     name: sameSubcategory ? `${source.name} (cópia)`.slice(0, 100) : source.name,
   };
-}
-
-function CopyFromPicker({
-  value,
-  onChange,
-  variableCount,
-  copyVariables,
-  onCopyVariables,
-}: {
-  value: number;
-  onChange: (taskId: number) => void;
-  variableCount: number;
-  copyVariables: boolean;
-  onCopyVariables: (copy: boolean) => void;
-}) {
-  const { data: tree } = useTree();
-  return (
-    <Card>
-      <div className="space-y-2">
-        <Field
-          label="Copiar de outra tarefa (opcional)"
-          htmlFor="task-copy-from"
-          hint="Preenche o formulário com os dados da tarefa escolhida. Revise o nome antes de salvar."
-        >
-          <Select
-            id="task-copy-from"
-            value={value || ""}
-            onChange={(e) => onChange(Number(e.target.value) || 0)}
-          >
-            <option value="">Não copiar (começar em branco)</option>
-            {(tree ?? []).flatMap((group) =>
-              group.subcategories
-                .filter((s) => s.tasks.length > 0)
-                .map((s) => (
-                  <optgroup key={s.id} label={`${group.name} / ${s.name}`}>
-                    {s.tasks.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )),
-            )}
-          </Select>
-        </Field>
-        {value > 0 && variableCount > 0 && (
-          <Checkbox
-            label={`Copiar também as variáveis da tarefa (${variableCount})`}
-            checked={copyVariables}
-            onChange={onCopyVariables}
-          />
-        )}
-      </div>
-    </Card>
-  );
 }
 
 function TaskForm({
@@ -634,6 +579,7 @@ export function TaskFormPage() {
       {!task && (
         <div className="mb-6">
           <CopyFromPicker
+            subcategoryId={sub.id}
             value={copyFrom}
             onChange={setCopyFrom}
             variableCount={variableCount}
