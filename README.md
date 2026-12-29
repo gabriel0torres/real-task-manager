@@ -12,6 +12,7 @@ notificações e exportação/importação de configurações entre instalaçõe
 - Notificações por e-mail, Telegram e webhook
 - Exportação/importação em YAML versionado, com pré-visualização e resolução de conflitos
 - API REST documentada (Swagger) e tokens para disparar e consultar
+- Software livre, sob a [licença MIT](LICENSE)
 
 ---
 
@@ -32,6 +33,7 @@ notificações e exportação/importação de configurações entre instalaçõe
 12. [Arquitetura](#arquitetura)
 13. [Desenvolvimento](#desenvolvimento)
 14. [Solução de problemas](#solução-de-problemas)
+15. [Licença](#licença)
 
 ---
 
@@ -739,3 +741,14 @@ chave original ou cadastre os segredos novamente.
 trocada no próximo acesso); use `--password` para escolher uma. Na instalação sem Docker, use o
 `rts`/`rts.cmd` da pasta de instalação; com Docker:
 `docker compose exec api rts admin reset-password`.
+
+---
+
+## Licença
+
+O RTS é software livre, sob a [licença MIT](LICENSE): você pode usar, copiar, modificar,
+distribuir e vender, inclusive em produtos comerciais, desde que mantenha o aviso de direitos
+autorais e o texto da licença. Ele é fornecido sem garantias.
+
+As bibliotecas de terceiros continuam sob as próprias licenças. Os textos acompanham os pacotes:
+`third-party-notices.txt` (interface web) e `THIRD-PARTY-NOTICES.txt` (executáveis).

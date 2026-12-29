@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from importlib.metadata import Distribution, distribution, packages_distributions
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,8 +62,63 @@ def build_wheel() -> Path:
         names = z.namelist()
     assert any(n.startswith("rts/web/index.html") for n in names), "UI ausente no wheel"
     assert any(n.startswith("rts/migrations/versions/0002") for n in names), "migrations ausentes"
+    assert any(n.endswith(".dist-info/licenses/LICENSE") for n in names), "LICENSE ausente no wheel"
+    assert "rts/web/third-party-notices.txt" in names, "avisos de terceiros ausentes no wheel"
     print(f"Wheel: {wheel.name}")
     return wheel
+
+
+def bundled_distributions(folder: Path) -> list[Distribution]:
+    """The Python packages that PyInstaller really put in the executable."""
+    from PyInstaller.archive.readers import CArchiveReader
+
+    exe = CArchiveReader(str(folder / ("rts.exe" if sys.platform == "win32" else "rts")))
+    modules = {path.name.split(".")[0] for path in (folder / "_internal").iterdir()}
+    for name in exe.toc:
+        if name.endswith(".pyz"):
+            modules |= {module.split(".")[0] for module in exe.open_embedded_archive(name).toc}
+    owners = packages_distributions()
+    names = {
+        owner
+        for module in modules - set(sys.stdlib_module_names)
+        for owner in owners.get(module, [])
+    } - {"rts"}
+    assert {"fastapi", "psycopg"} <= names, "conteúdo do executável não reconhecido"
+    return [distribution(name) for name in sorted(names, key=str.lower)]
+
+
+def python_license() -> str:
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    for path in ("LICENSE.txt", f"lib/{version}/LICENSE.txt", "LICENSE"):
+        file = Path(sys.base_prefix) / path
+        if file.is_file():
+            return file.read_text(encoding="utf-8", errors="replace")
+    return "Python Software Foundation License: https://docs.python.org/3/license.html"
+
+
+def write_notices(folder: Path) -> None:
+    """RTS license and the ones of the bundled Python and packages, next to the executable."""
+    shutil.copy2(ROOT / "LICENSE", folder / "LICENSE.txt")
+    notices = [(f"Python {platform.python_version()}", python_license())]
+    for dist in bundled_distributions(folder):
+        name = f"{dist.metadata['Name']} {dist.version}"
+        texts = [
+            dist.locate_file(f).read_text(encoding="utf-8", errors="replace").strip()
+            for f in dist.files or []
+            if re.match(r"(licen[sc]e|copying|notice|authors)", f.name, re.IGNORECASE)
+            and f.suffix not in (".py", ".pyc")
+        ]
+        if not texts:
+            sys.exit(f"{name}: arquivo de licença não encontrado.")
+        notices.append((name, "\n\n".join(texts)))
+    line = "=" * 78
+    body = "\n".join(f"{line}\n{name}\n{line}\n{text}\n" for name, text in notices)
+    (folder / "THIRD-PARTY-NOTICES.txt").write_text(
+        "The RTS executable includes the following third-party software. The packages of the web\n"
+        f"interface are listed in _internal/rts/web/third-party-notices.txt.\n\n{body}",
+        encoding="utf-8",
+    )
+    print(f"Avisos de licença: {len(notices)} componentes")
 
 
 def build_exe(ver: str) -> Path:
@@ -82,6 +138,7 @@ def build_exe(ver: str) -> Path:
         ]
     )
     folder = work / "dist" / "rts"
+    write_notices(folder)
     machine = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
         platform.machine().lower(), platform.machine().lower()
     )
@@ -106,6 +163,8 @@ def main() -> None:
     parser.add_argument("--no-wheel", action="store_true")
     args = parser.parse_args()
 
+    if (ROOT / "LICENSE").read_bytes() != (BACKEND / "LICENSE").read_bytes():
+        sys.exit("LICENSE e backend/LICENSE (usado no wheel) devem ser iguais.")
     OUT.mkdir(exist_ok=True)
     ver = version()
     if not args.skip_web:

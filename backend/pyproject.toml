@@ -1,11 +1,14 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "rts"
 description = "Real Task Scheduler - self-hosted web task scheduler"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Gabriel Torres" }]
 dynamic = ["version"]
 dependencies = [
     "fastapi>=0.115",

@@ -28,7 +28,7 @@ RUN apt-get update \
     && chown rts:rts /data
 
 WORKDIR /app/backend
-COPY backend/pyproject.toml backend/alembic.ini ./
+COPY backend/pyproject.toml backend/alembic.ini backend/LICENSE ./
 COPY backend/rts ./rts
 RUN pip install ".[postgres]"
 
