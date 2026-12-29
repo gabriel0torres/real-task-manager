@@ -46,7 +46,11 @@ class UserSession(Base):
 
 
 class ApiToken(Base):
-    """Token for triggering tasks from scripts/CI (``Authorization: Bearer ...``)."""
+    """Token for scripts, CI and other systems (``Authorization: Bearer ...``).
+
+    ``can_trigger`` runs tasks; ``can_read`` queries what is running, scheduled and
+    the history (read-only, see ``rts.api.deps``); ``can_read_logs`` adds the run logs.
+    """
 
     __tablename__ = "api_tokens"
 
@@ -57,6 +61,9 @@ class ApiToken(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    can_trigger: Mapped[bool] = mapped_column(default=True, nullable=False)
+    can_read: Mapped[bool] = mapped_column(default=False, nullable=False)
+    can_read_logs: Mapped[bool] = mapped_column(default=False, nullable=False)
     # Optional scope: the token can only trigger this task.
     task_id: Mapped[int | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="CASCADE"), nullable=True, index=True

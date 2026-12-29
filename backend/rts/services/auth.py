@@ -170,11 +170,25 @@ def change_password(
 
 # --------------------------------------------------------------------------- API tokens
 def create_api_token(
-    session: Session, user: User, name: str, task_id: int | None
+    session: Session,
+    user: User,
+    name: str,
+    task_id: int | None,
+    *,
+    can_trigger: bool = True,
+    can_read: bool = False,
+    can_read_logs: bool = False,
 ) -> tuple[ApiToken, str]:
     name = name.strip()
     if not name:
         raise InvalidInputError("Dê um nome ao token.")
+    if not can_trigger and not can_read:
+        raise InvalidInputError("Escolha pelo menos uma permissão: disparar ou consultar.")
+    if can_read_logs and not can_read:
+        raise InvalidInputError("Para ler os logs, o token também precisa poder consultar.")
+    if task_id is not None and (can_read or not can_trigger):
+        # Queries show every task, which would defeat the restriction.
+        raise InvalidInputError("Um token restrito a uma tarefa só pode disparar essa tarefa.")
     if task_id is not None:
         get_task(session, task_id)
     raw = generate_token(API_TOKEN_PREFIX)
@@ -184,6 +198,9 @@ def create_api_token(
         prefix=raw[: len(API_TOKEN_PREFIX) + 6],
         user_id=user.id,
         task_id=task_id,
+        can_trigger=can_trigger,
+        can_read=can_read,
+        can_read_logs=can_read_logs,
     )
     session.add(token)
     session.flush()
@@ -204,7 +221,10 @@ def revoke_api_token(session: Session, token_id: int) -> ApiToken:
     return token
 
 
-def resolve_api_token(session: Session, raw: str | None) -> ApiToken | None:
+def resolve_api_token(
+    session: Session, raw: str | None, *, touch_every: timedelta = timedelta(0)
+) -> ApiToken | None:
+    """The valid token for ``raw``. ``last_used_at`` is updated at most every ``touch_every``."""
     if not raw:
         return None
     token = session.scalars(select(ApiToken).where(ApiToken.token_hash == hash_token(raw))).first()
@@ -213,5 +233,7 @@ def resolve_api_token(session: Session, raw: str | None) -> ApiToken | None:
     user = session.get(User, token.user_id)
     if user is None or not user.is_active:
         return None
-    token.last_used_at = utcnow()
+    now = utcnow()
+    if token.last_used_at is None or now - token.last_used_at >= touch_every:
+        token.last_used_at = now
     return token

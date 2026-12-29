@@ -11,7 +11,7 @@ notificações e exportação/importação de configurações entre instalaçõe
 - Variáveis Global → Grupo → Subcategoria → Tarefa, segredos cifrados e mascarados nos logs
 - Notificações por e-mail, Telegram e webhook
 - Exportação/importação em YAML versionado, com pré-visualização e resolução de conflitos
-- API REST documentada (Swagger) e disparo de tarefas via token
+- API REST documentada (Swagger) e tokens para disparar e consultar
 
 ---
 
@@ -25,7 +25,7 @@ notificações e exportação/importação de configurações entre instalaçõe
 5. [Uso](#uso)
 6. [Variáveis e segredos](#variáveis-e-segredos)
 7. [Notificações](#notificações)
-8. [Disparo via API (tokens)](#disparo-via-api-tokens)
+8. [API com tokens (disparar e consultar)](#api-com-tokens-disparar-e-consultar)
 9. [Exportação e importação](#exportação-e-importação)
 10. [Retenção de logs](#retenção-de-logs)
 11. [Backup](#backup)
@@ -502,10 +502,20 @@ O resultado do envio (ou o erro) fica registrado no log da execução.
 
 ---
 
-## Disparo via API (tokens)
+## API com tokens (disparar e consultar)
 
-Em **Configurações → Tokens de API**, crie um token (opcionalmente restrito a uma tarefa).
-Ele é exibido **uma única vez**. Tokens só servem para disparar tarefas.
+Em **Configurações → Tokens de API**, crie um token e escolha o que ele pode fazer:
+
+| Permissão | O que libera |
+|---|---|
+| **Disparar tarefas** | `POST /api/v1/trigger/...` (opcionalmente só uma tarefa) |
+| **Consultar** | leitura do que está rodando, fila, próximas execuções, tarefas e histórico |
+| **Ler os logs** | logs das execuções (exige "Consultar"; podem conter dados sensíveis) |
+
+O token é exibido **uma única vez**. Ele nunca altera cadastros nem lê variáveis, configurações,
+notificações ou outros tokens. Se for usado fora da rede local, use HTTPS.
+
+### Disparar
 
 ```bash
 # pelo ID da tarefa
@@ -522,6 +532,35 @@ Invoke-RestMethod -Method Post -Headers @{ Authorization = "Bearer rts_xxxxxxxx"
 ```
 
 A resposta (`202`) traz a execução criada (gatilho `api`), que segue a política de sobreposição.
+
+### Consultar
+
+`GET /api/v1/status` resume tudo em uma chamada: `running` (rodando agora), `waiting` (na fila ou
+aguardando nova tentativa), `upcoming` (próximas execuções) e `worker` (se o motor está ativo).
+Use `?upcoming=N` para escolher quantas próximas execuções devolver (0 a 50; padrão 10).
+Todo horário traz o fuso: `Z` é UTC; em `upcoming`, é o fuso da tarefa (ex.: `-03:00`).
+
+```bash
+curl -H "Authorization: Bearer rts_xxxxxxxx" "http://servidor:8000/api/v1/status?upcoming=20"
+```
+
+```powershell
+Invoke-RestMethod -Headers @{ Authorization = "Bearer rts_xxxxxxxx" } `
+  http://servidor:8000/api/v1/status
+```
+
+| Endereço (`GET /api/v1/...`) | Conteúdo |
+|---|---|
+| `status` | rodando, fila, próximas execuções e motor |
+| `dashboard` | dados do painel: falhas recentes, taxa de sucesso, contagens |
+| `tree`, `groups`, `subcategories`, `tasks` | cadastros (também por ID, ex.: `tasks/5`) |
+| `runs`, `runs/{id}` | histórico, com filtros |
+| `groups/{id}/execution-times` | tempo de execução do grupo |
+| `subcategories/{id}/sequences`, `sequences/{id}` | sequências e etapa atual |
+| `system/worker` | situação do motor |
+| `runs/{id}/log`, `runs/{id}/log.txt` | log (permissão "Ler os logs") |
+
+A lista completa, com os filtros, está em `/api/docs`.
 
 ---
 

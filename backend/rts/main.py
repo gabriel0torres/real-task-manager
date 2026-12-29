@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError
 
 from rts import __version__
-from rts.api.deps import require, require_by_method
+from rts.api.deps import API_PREFIX, require, require_by_method
 from rts.api.routes import (
     auth,
     groups,
@@ -36,7 +36,6 @@ from rts.services.errors import ServiceError
 
 log = logging.getLogger("rts")
 
-API_PREFIX = "/api/v1"
 
 DESCRIPTION = """
 API do **Real Task Scheduler (RTS)**: agendador de tarefas self-hosted.
@@ -45,8 +44,13 @@ Hierarquia: **Global → Grupo → Subcategoria → Tarefa**. Variáveis são he
 ordem e o nível mais específico sobrescreve o mais geral.
 
 **Autenticação**: faça `POST /api/v1/auth/login`; a sessão fica num cookie httpOnly.
-Para disparar tarefas a partir de scripts, crie um token de API em Configurações e use
-`POST /api/v1/trigger/tasks/{id}` com `Authorization: Bearer <token>`.
+Para usar a API a partir de scripts e outros sistemas, crie um token de API em Configurações e
+envie `Authorization: Bearer <token>`:
+
+- **disparar tarefas**: `POST /api/v1/trigger/tasks/{id}`;
+- **consultar** (somente leitura): `GET /api/v1/status` (rodando, fila e próximas execuções),
+  `/dashboard`, `/tree`, `/groups`, `/subcategories`, `/tasks`, `/runs` e `/sequences/{id}`;
+- **ler logs**: `GET /api/v1/runs/{id}/log` (permissão separada).
 """
 
 

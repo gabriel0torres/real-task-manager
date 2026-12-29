@@ -39,6 +39,11 @@ def _trigger(session, request: Request, task: Task, raw_token: str | None):
             detail="Token de API inválido ou revogado.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if not token.can_trigger:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Este token só permite consultar, não disparar tarefas.",
+        )
     if token.task_id is not None and token.task_id != task.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from rts import __version__
 from rts.models import Group, Run, RunStatus, Subcategory, Task
 from rts.models.base import utcnow
 from rts.scheduling.cron import CronError, next_fire_times
@@ -100,7 +101,10 @@ def _period_stats(session: Session, since: datetime) -> dict:
     }
 
 
-def upcoming_runs(session: Session, default_tz: str, limit: int = 10) -> list[dict]:
+def upcoming_runs(
+    session: Session, default_tz: str, limit: int = 10, per_task: int = 3
+) -> list[dict]:
+    """The next runs, soonest first, with at most ``per_task`` of each task."""
     tasks = session.scalars(
         select(Task).options(selectinload(Task.subcategory).selectinload(Subcategory.group))
     ).all()
@@ -117,7 +121,7 @@ def upcoming_runs(session: Session, default_tz: str, limit: int = 10) -> list[di
                 continue
             name = f"{t.name} (sequência de {len(steps)} tarefas)"
         try:
-            fires = next_fire_times(list(schedule.expressions), schedule.tz(default_tz), 3)
+            fires = next_fire_times(list(schedule.expressions), schedule.tz(default_tz), per_task)
         except CronError:
             continue
         items.extend(
@@ -132,6 +136,53 @@ def upcoming_runs(session: Session, default_tz: str, limit: int = 10) -> list[di
         )
     items.sort(key=lambda i: i["at"])
     return items[:limit]
+
+
+def _status_run(run: Run, now: datetime) -> dict:
+    task, sub = run.task, run.task.subcategory
+    return {
+        "run_id": run.id,
+        "status": run.status,
+        "task_id": task.id,
+        "task_name": task.name,
+        "subcategory_name": sub.name,
+        "group_name": sub.group.name,
+        "trigger": run.trigger,
+        "attempt": run.attempt,
+        "created_at": run.created_at,
+        "scheduled_for": run.scheduled_for,
+        "started_at": run.started_at,
+        "elapsed_seconds": (
+            max(0, int((now - run.started_at).total_seconds())) if run.started_at else None
+        ),
+        "sequence_id": run.sequence_run_id,
+        "sequence_step": run.sequence_index + 1 if run.sequence_index is not None else None,
+        "sequence_total": len(run.sequence_run.task_ids) if run.sequence_run else None,
+    }
+
+
+def status_data(session: Session, default_tz: str, upcoming: int) -> dict:
+    """What is running, waiting and coming next, in one call (for other systems)."""
+    now = utcnow()
+    active = session.scalars(
+        select(Run)
+        .options(
+            selectinload(Run.task).selectinload(Task.subcategory).selectinload(Subcategory.group),
+            selectinload(Run.sequence_run),
+        )
+        .where(Run.status.in_([RunStatus.RUNNING, RunStatus.PENDING]))
+        .order_by(Run.id)
+    ).all()
+    return {
+        "version": __version__,
+        "now": now,
+        "running": [_status_run(r, now) for r in active if r.status is RunStatus.RUNNING],
+        "waiting": [_status_run(r, now) for r in active if r.status is RunStatus.PENDING],
+        # Every one of the next N counts here, even if they are all of the same task.
+        "upcoming": upcoming_runs(session, default_tz, upcoming, per_task=upcoming)
+        if upcoming
+        else [],
+    }
 
 
 def dashboard_data(session: Session, default_tz: str) -> dict:

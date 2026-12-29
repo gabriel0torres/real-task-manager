@@ -114,6 +114,9 @@ describe("ApiTokens", () => {
           prefix: "rts_abc123",
           task_id: body.task_id,
           task_name: body.task_id ? "relatorio" : null,
+          can_trigger: body.can_trigger,
+          can_read: body.can_read,
+          can_read_logs: body.can_read_logs,
           created_at: "2026-11-18T00:00:00Z",
           last_used_at: null,
           revoked_at: null,
@@ -134,5 +137,39 @@ describe("ApiTokens", () => {
     await user.click(screen.getByRole("button", { name: "Fechar" }));
     await waitFor(() => expect(screen.queryByText("rts_abc123segredo")).not.toBeInTheDocument());
     expect(screen.getByText("rts_abc123…")).toBeInTheDocument();
+    expect(screen.getByText("disparar só “relatorio”")).toBeInTheDocument();
+  });
+
+  it("creates a token that only queries, with the /status example", async () => {
+    const posted: Record<string, unknown>[] = [];
+    mockApi({
+      "GET /auth/tokens": () => [],
+      "GET /tasks": () => [{ id: 5, name: "relatorio" }],
+      "POST /auth/tokens": (init) => {
+        const body = JSON.parse(String(init?.body));
+        posted.push(body);
+        return { ...body, id: 1, prefix: "rts_abc123", task_name: null, token: "rts_abc123segredo" };
+      },
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<ApiTokens />);
+    await user.type(screen.getByLabelText("Nome"), "painel");
+    // A task picked before asking for "Consultar" must not be sent.
+    await screen.findByRole("option", { name: "Só “relatorio”" });
+    await user.selectOptions(screen.getByLabelText("Pode disparar"), "5");
+    const logs = screen.getByLabelText("Ler os logs das execuções");
+    expect(logs).toBeDisabled();
+    await user.click(screen.getByLabelText("Disparar tarefas"));
+    expect(screen.getByRole("button", { name: "Criar token" })).toBeDisabled();
+    await user.click(screen.getByLabelText("Consultar"));
+    expect(logs).toBeEnabled();
+    expect(screen.queryByLabelText("Pode disparar")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Criar token" }));
+
+    expect(await screen.findByText(/^curl .*\/api\/v1\/status$/)).toBeInTheDocument();
+    expect(screen.queryByText(/\/trigger\/tasks\/<id-da-tarefa>/)).not.toBeInTheDocument();
+    expect(posted).toEqual([
+      { name: "painel", task_id: null, can_trigger: false, can_read: true, can_read_logs: false },
+    ]);
   });
 });

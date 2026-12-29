@@ -122,7 +122,17 @@ def change_password(
 # --------------------------------------------------------------------------- API tokens
 class TokenIn(BaseModel):
     name: str = Field(max_length=100)
-    task_id: int | None = Field(default=None, description="Restringe o token a uma tarefa.")
+    task_id: int | None = Field(
+        default=None, description="Restringe o disparo a uma tarefa (só para tokens de disparo)."
+    )
+    can_trigger: bool = Field(default=True, description="Pode disparar tarefas.")
+    can_read: bool = Field(
+        default=False,
+        description="Pode consultar o que está rodando, próximas execuções, tarefas e histórico.",
+    )
+    can_read_logs: bool = Field(
+        default=False, description="Pode ler os logs das execuções (exige `can_read`)."
+    )
 
 
 class TokenOut(BaseModel):
@@ -131,6 +141,9 @@ class TokenOut(BaseModel):
     prefix: str
     task_id: int | None
     task_name: str | None
+    can_trigger: bool
+    can_read: bool
+    can_read_logs: bool
     created_at: datetime
     last_used_at: datetime | None
     revoked_at: datetime | None
@@ -150,6 +163,9 @@ def token_out(token: ApiToken, session) -> dict:
         "prefix": token.prefix,
         "task_id": token.task_id,
         "task_name": task.name if task else None,
+        "can_trigger": token.can_trigger,
+        "can_read": token.can_read,
+        "can_read_logs": token.can_read_logs,
         "created_at": token.created_at,
         "last_used_at": token.last_used_at,
         "revoked_at": token.revoked_at,
@@ -170,12 +186,20 @@ def list_tokens(session: SessionDep):
     "/tokens",
     response_model=TokenCreatedOut,
     status_code=status.HTTP_201_CREATED,
-    summary="Criar token de API (para disparar tarefas)",
+    summary="Criar token de API (para disparar tarefas e/ou consultar)",
     dependencies=manage,
 )
 def create_token(data: TokenIn, user: CurrentUser, session: SessionDep):
     db_user = session.get(User, user.id)
-    token, raw = svc.create_api_token(session, db_user, data.name, data.task_id)
+    token, raw = svc.create_api_token(
+        session,
+        db_user,
+        data.name,
+        data.task_id,
+        can_trigger=data.can_trigger,
+        can_read=data.can_read,
+        can_read_logs=data.can_read_logs,
+    )
     session.commit()
     return {**token_out(token, session), "token": raw}
 

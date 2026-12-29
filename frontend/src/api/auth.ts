@@ -17,6 +17,9 @@ export interface ApiTokenInfo {
   prefix: string;
   task_id: number | null;
   task_name: string | null;
+  can_trigger: boolean;
+  can_read: boolean;
+  can_read_logs: boolean;
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
@@ -77,13 +80,21 @@ export const useChangePassword = () => {
   });
 };
 
+export interface ApiTokenInput {
+  name: string;
+  task_id: number | null;
+  can_trigger: boolean;
+  can_read: boolean;
+  can_read_logs: boolean;
+}
+
 export const useApiTokens = () =>
   useQuery({ queryKey: ["auth", "tokens"], queryFn: () => api.get<ApiTokenInfo[]>("/auth/tokens") });
 
 export const useCreateToken = () => {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; task_id: number | null }) =>
+    mutationFn: (body: ApiTokenInput) =>
       api.post<ApiTokenInfo & { token: string }>("/auth/tokens", body),
     onSuccess: () => client.invalidateQueries({ queryKey: ["auth", "tokens"] }),
   });

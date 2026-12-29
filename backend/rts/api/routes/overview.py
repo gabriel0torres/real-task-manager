@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Query
 
 from rts.api.deps import SessionDep, SettingsDep
 from rts.api.routes.runs import run_to_out, worker_status
-from rts.schemas.overview import DashboardOut, TreeGroup
-from rts.services.overview import build_tree, dashboard_data
+from rts.schemas.overview import DashboardOut, StatusOut, TreeGroup
+from rts.services.overview import build_tree, dashboard_data, status_data
 from rts.services.settings import get_default_timezone
 
 router = APIRouter(tags=["Visão geral"])
@@ -18,6 +20,26 @@ router = APIRouter(tags=["Visão geral"])
 )
 def tree(session: SessionDep):
     return build_tree(session)
+
+
+@router.get(
+    "/status",
+    response_model=StatusOut,
+    summary="Resumo: rodando agora, na fila e próximas execuções",
+    description=(
+        "Feito para outros sistemas (painéis, bots, monitoramento). Aceita um token de API com "
+        "a permissão de consultar: `Authorization: Bearer <token>`."
+    ),
+)
+def status(
+    session: SessionDep,
+    settings: SettingsDep,
+    upcoming: Annotated[
+        int, Query(ge=0, le=50, description="Quantas próximas execuções devolver.")
+    ] = 10,
+):
+    tz = get_default_timezone(session, settings.default_timezone)
+    return {**status_data(session, tz, upcoming), "worker": worker_status(session)}
 
 
 @router.get("/dashboard", response_model=DashboardOut, summary="Dados do painel inicial")
